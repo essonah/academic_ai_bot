@@ -1,0 +1,21 @@
+# Files NOT uploaded by "gcloud run deploy --source".
+# Without this file gcloud would use .gitignore, which leaves out index/.
+
+.gcloudignore
+.git/
+.gitignore
+.env
+.venv/
+.vscode/
+.claude/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Source documents and eval aren't needed to answer questions
+# (data/doc_links.csv is kept: it turns citations into links)
+data/docs/
+eval/
+
+# Only needed when (re)building the index, and it's large
+index/embedding_cache.jsonl
