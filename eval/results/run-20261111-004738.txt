@@ -1,0 +1,11 @@
+k=5 embedding=text-embedding-3-small generation=gpt-4o-mini judge=gpt-4o-mini type=all questions=37
+
+type                n    hit   all  cited  correct  partial  verbatim
+---------------------------------------------------------------------
+easy               19    79%   74%    79%      74%      11%         -
+exact-wording       5   100%  100%   100%      20%      80%       20%
+multi-document      3   100%   67%   100%       0%     100%         -
+multi-page          6    83%   67%    83%      33%      50%         -
+not-in-documents    4      -     -      -     100%       0%         -
+---------------------------------------------------------------------
+ALL                37    85%   76%    85%      57%      32%       20%
