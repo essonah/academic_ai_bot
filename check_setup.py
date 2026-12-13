@@ -7,7 +7,7 @@ Run it from the project folder with your virtual environment active:
 It checks, in order:
   1. Python version
   2. Required packages are installed
-  3. Your .env file and Gemini API key
+  3. Your .env file (OpenAI API key, or a local Ollama server)
   4. The embedding model works (used to index documents and questions)
   5. The generation model works (used to write answers)
   6. The local vector store (ChromaDB) works
@@ -33,16 +33,17 @@ def fail(message, fix):
 
 
 def with_retry(call, what):
-    """Gemini sometimes answers 503/429 ('busy'). Retry a few times before failing."""
-    from google.genai import errors
+    """OpenAI sometimes answers 429/5xx ('busy'). Retry a few times before failing."""
+    import openai
 
     for attempt in range(4):
         try:
             return call()
-        except errors.APIError as e:
-            if e.code in (429, 500, 503) and attempt < 3:
+        except openai.APIStatusError as e:
+            if (e.status_code in (429, 500, 502, 503) and attempt < 3
+                    and "insufficient_quota" not in str(e)):
                 wait = 2 * (attempt + 1)
-                print(f"         {what}: Gemini is busy (error {e.code}); retrying in {wait}s...")
+                print(f"         {what}: OpenAI is busy (error {e.status_code}); retrying in {wait}s...")
                 time.sleep(wait)
                 continue
             raise
@@ -59,7 +60,7 @@ else:
 # 2. Packages -----------------------------------------------------------------
 step("2. Packages")
 missing = []
-for module, package in [("google.genai", "google-genai"), ("dotenv", "python-dotenv"),
+for module, package in [("openai", "openai"), ("dotenv", "python-dotenv"),
                         ("pypdf", "pypdf"), ("numpy", "numpy"), ("chromadb", "chromadb")]:
     try:
         __import__(module)
@@ -82,54 +83,71 @@ if not os.path.exists(".env"):
          "copy .env.example to .env and paste your API key into it (README.md, step 5).")
 load_dotenv()
 
-api_key = os.getenv("GEMINI_API_KEY", "").strip()
-embed_model = os.getenv("EMBEDDING_MODEL", "gemini-embedding-001")
-gen_model = os.getenv("GENERATION_MODEL", "gemini-flash-latest")
+api_key = os.getenv("OPENAI_API_KEY", "").strip()
+base_url = os.getenv("LLM_BASE_URL", "").strip() or None
+local = base_url is not None
+embed_model = os.getenv("EMBEDDING_MODEL", "nomic-embed-text" if local else "text-embedding-3-small")
+gen_model = os.getenv("GENERATION_MODEL", "llama3.2" if local else "gpt-4o-mini")
 
-if not api_key or api_key == "paste-your-key-here":
-    fail("GEMINI_API_KEY is missing", "put your key from aistudio.google.com in the .env file.")
-    print("\nStopping here: add your API key, then run this again.")
-    sys.exit(1)
-print(f"{OK} API key found (ends in ...{api_key[-4:]})")
+import openai
 
-from google import genai
-from google.genai import errors, types
+if local:
+    print(f"{OK} Using a local server at {base_url} (no API key needed)")
+    client = openai.OpenAI(base_url=base_url, api_key=api_key or "ollama",
+                           max_retries=0, timeout=300)
+else:
+    if not api_key or api_key == "paste-your-key-here":
+        fail("OPENAI_API_KEY is missing",
+             "put your key from platform.openai.com in .env, or set LLM_BASE_URL to use Ollama.")
+        print("\nStopping here: add your API key, then run this again.")
+        sys.exit(1)
+    print(f"{OK} API key found (ends in ...{api_key[-4:]})")
+    client = openai.OpenAI(api_key=api_key, max_retries=0)
 
-client = genai.Client(api_key=api_key)
+
+def api_hint(e, setting):
+    if local:
+        if e.status_code == 404:
+            model = embed_model if setting == "EMBEDDING_MODEL" else gen_model
+            return f"the model isn't downloaded; run: ollama pull {model}"
+        return f"check {setting} in .env and that Ollama is up to date."
+    if e.status_code in (401, 403):
+        return "your API key was rejected; check it in .env."
+    if "insufficient_quota" in str(e):
+        return "your OpenAI account has no credit; add some at platform.openai.com/settings/billing."
+    return f"check {setting} in .env, or try again in a minute."
+
 
 # 4. Embeddings ---------------------------------------------------------------
 step(f"4. Embedding model ({embed_model})")
 dims = None
 try:
-    result = with_retry(lambda: client.models.embed_content(
+    result = with_retry(lambda: client.embeddings.create(
         model=embed_model,
-        contents=["How do I submit a reimbursement request?"],
-        config=types.EmbedContentConfig(task_type="RETRIEVAL_QUERY"),
+        input=["How do I submit a reimbursement request?"],
     ), "embedding")
-    dims = len(result.embeddings[0].values)
+    dims = len(result.data[0].embedding)
     print(f"{OK} Got a vector with {dims} numbers")
-except errors.APIError as e:
-    hint = ("your API key was rejected; check it in .env." if e.code in (400, 401, 403)
-            else "check EMBEDDING_MODEL in .env, or try again in a minute.")
-    fail(f"Embedding call failed (error {e.code}): {e.message}", hint)
+except openai.APIStatusError as e:
+    fail(f"Embedding call failed (error {e.status_code}): {e.message}",
+         api_hint(e, "EMBEDDING_MODEL"))
 except Exception as e:
-    fail(f"Embedding call failed: {e}", "check your internet connection and API key.")
+    fail(f"Embedding call failed: {e}", ("is Ollama running? Start the app or run: ollama serve" if local else "check your internet connection and API key."))
 
 # 5. Generation ---------------------------------------------------------------
 step(f"5. Generation model ({gen_model})")
 try:
-    reply = with_retry(lambda: client.models.generate_content(
+    reply = with_retry(lambda: client.chat.completions.create(
         model=gen_model,
-        contents="Reply with exactly: setup works",
-        config=types.GenerateContentConfig(temperature=0),
+        messages=[{"role": "user", "content": "Reply with exactly: setup works"}],
+        temperature=0,
     ), "generation")
-    print(f"{OK} Model replied: {(reply.text or '').strip()[:60]!r}")
-except errors.APIError as e:
-    hint = ("your API key was rejected; check it in .env." if e.code in (400, 401, 403)
-            else "check GENERATION_MODEL in .env, or try again in a minute.")
-    fail(f"Generation call failed (error {e.code}): {e.message}", hint)
+    print(f"{OK} Model replied: {(reply.choices[0].message.content or '').strip()[:60]!r}")
+except openai.APIStatusError as e:
+    fail(f"Generation call failed (error {e.status_code}): {e.message}",
+         api_hint(e, "GENERATION_MODEL"))
 except Exception as e:
-    fail(f"Generation call failed: {e}", "check your internet connection and API key.")
+    fail(f"Generation call failed: {e}", ("is Ollama running? Start the app or run: ollama serve" if local else "check your internet connection and API key."))
 
 # 6. Vector store -------------------------------------------------------------
 step("6. Local vector store (ChromaDB)")

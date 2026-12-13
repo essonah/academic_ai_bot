@@ -16,3 +16,6 @@ data/docs/*
 # Editors and OS files
 .vscode/
 .DS_Store
+
+# Local Google Cloud SDK install
+google-cloud-sdk/

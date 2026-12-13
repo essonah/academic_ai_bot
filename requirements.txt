@@ -1,5 +1,11 @@
-google-genai>=1.0       # Gemini API: embeddings and answers
+openai>=1.0             # client for Ollama (OpenAI-compatible) or OpenAI
 python-dotenv>=1.0      # loads your API key from the .env file
 pypdf>=5.0              # extracts text from PDFs
 numpy>=2.0              # vector math
 chromadb>=1.0           # local vector store
+
+# For running behind Google Chat on Cloud Run
+flask>=3.0              # web server that receives Chat messages
+gunicorn>=23.0          # production server used on Cloud Run
+google-auth>=2.30       # verifies requests really come from Google Chat
+requests>=2.31          # used by google-auth to fetch Google's signing keys
